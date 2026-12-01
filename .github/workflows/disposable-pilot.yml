@@ -1,0 +1,83 @@
+name: Review disposable pilot
+
+on:
+  workflow_dispatch:
+    inputs:
+      release:
+        description: Signed disposable release JSON
+        required: true
+        type: string
+      bundle:
+        description: Sigstore verification bundle JSON
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      digest: ${{ steps.release.outputs.digest }}
+    steps:
+      - name: Require the public approval repository and protected main
+        env:
+          OWNER_ID: ${{ github.repository_owner_id }}
+          PROTECTED: ${{ github.ref_protected }}
+        run: |
+          test "$GITHUB_REPOSITORY" = EduardValentin/app-deployment-approvals
+          test "$OWNER_ID" = 14061064
+          test "$GITHUB_REF" = refs/heads/main
+          test "$PROTECTED" = true
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          jq -e '.repository.private == false and .repository.fork == false' "$GITHUB_EVENT_PATH" >/dev/null
+
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab
+        with:
+          cosign-release: v3.1.5
+
+      - name: Ensure the system Python can read Fulcio certificates
+        run: |
+          if ! /usr/bin/python3 -c 'from cryptography import x509'; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends python3-cryptography
+          fi
+
+      - name: Authenticate producer, build and artifact
+        id: release
+        run: /usr/bin/python3 scripts/pilot.py verify
+
+  deploy:
+    name: Apply disposable page · sha256:${{ needs.verify.outputs.digest }}
+    needs: verify
+    environment: deployment-approval-pilot
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+
+      - name: Require a recorded owner review for this run and environment
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          gh api "repos/$GITHUB_REPOSITORY/environments/deployment-approval-pilot" > "$RUNNER_TEMP/environment.json"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/approvals" > "$RUNNER_TEMP/reviews.json"
+          /usr/bin/python3 scripts/pilot.py review
+
+      - name: Serve the approved bytes on loopback and verify their digest
+        env:
+          APPROVED_DIGEST: ${{ needs.verify.outputs.digest }}
+        run: /usr/bin/python3 scripts/pilot.py deploy
