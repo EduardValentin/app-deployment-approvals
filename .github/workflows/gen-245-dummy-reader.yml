@@ -1,6 +1,9 @@
 name: Read disposable canary
 on:
   workflow_call:
+    secrets:
+      GEN245_CANARY:
+        required: true
 
 permissions: {}
 
