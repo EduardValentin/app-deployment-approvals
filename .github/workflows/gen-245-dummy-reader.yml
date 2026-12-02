@@ -1,0 +1,55 @@
+name: Read disposable canary
+on:
+  workflow_call:
+
+permissions: {}
+
+jobs:
+  read:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    environment: gen-245-dummy-reader
+    permissions:
+      id-token: write
+    steps:
+      - name: Confirm GitHub issued the protected reader identity
+        shell: python
+        run: |
+          import base64
+          import json
+          import os
+          import urllib.parse
+          import urllib.request
+
+          audience = "urn:gen-245:dummy-reader"
+          url = os.environ["ACTIONS_ID_TOKEN_REQUEST_URL"] + "&" + urllib.parse.urlencode({"audience": audience})
+          headers = {"Authorization": "Bearer " + os.environ["ACTIONS_ID_TOKEN_REQUEST_TOKEN"]}
+          request = urllib.request.Request(url, headers=headers)
+          with urllib.request.urlopen(request, timeout=15) as response:
+              token = json.load(response)["value"]
+          payload = token.split(".")[1]
+          claims = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
+          expected = {
+              "iss": "https://token.actions.githubusercontent.com",
+              "aud": audience,
+              "repository_id": "1479702049",
+              "repository_owner_id": "14061064",
+              "ref": "refs/heads/main",
+              "sub": "repo:EduardValentin@14061064/app-deployment-approvals@1479702049:environment:gen-245-dummy-reader",
+              "job_workflow_ref": "EduardValentin/app-deployment-approvals/.github/workflows/gen-245-dummy-reader.yml@refs/heads/main",
+          }
+          for claim, value in expected.items():
+              if claims.get(claim) != value:
+                  raise SystemExit("Unexpected GitHub OIDC claim: " + claim)
+          print("GitHub issued the expected protected reader identity.")
+      - name: Verify the environment supplied the dummy value
+        shell: python
+        env:
+          CANARY: ${{ secrets.GEN245_CANARY }}
+        run: |
+          import os
+          import re
+
+          if not re.fullmatch(r"[a-f0-9]{64}", os.environ.get("CANARY", "")):
+              raise SystemExit("Expected the disposable 32-byte hexadecimal canary.")
+          print("Read the configured disposable canary.")
