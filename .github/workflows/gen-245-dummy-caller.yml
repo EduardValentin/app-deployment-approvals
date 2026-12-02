@@ -11,3 +11,5 @@ jobs:
     permissions:
       id-token: write
     uses: ./.github/workflows/gen-245-dummy-reader.yml
+    secrets:
+      GEN245_CANARY: ${{ secrets.GEN245_CANARY }}
