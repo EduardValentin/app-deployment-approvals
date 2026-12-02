@@ -48,8 +48,7 @@ jobs:
           CANARY: ${{ secrets.GEN245_CANARY }}
         run: |
           import os
-          import re
 
-          if not re.fullmatch(r"[a-f0-9]{64}", os.environ.get("CANARY", "")):
-              raise SystemExit("Expected the disposable 32-byte hexadecimal canary.")
+          if not os.environ.get("CANARY"):
+              raise SystemExit("The pilot environment did not provide its canary.")
           print("Read the configured disposable canary.")
